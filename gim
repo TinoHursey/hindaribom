@@ -1,0 +1,325 @@
+import pygame
+import random
+import math
+import sys
+
+# ==================================================
+# CONFIG
+# ==================================================
+WORLD_W, WORLD_H = 720, 1280
+WINDOW_W, WINDOW_H = 430, 770
+FPS = 60
+
+# ==================================================
+# INIT
+# ==================================================
+pygame.init()
+pygame.mixer.init()
+
+window = pygame.display.set_mode((WINDOW_W, WINDOW_H))
+pygame.display.set_caption("Bomb Dodge")
+
+world = pygame.Surface((WORLD_W, WORLD_H))
+clock = pygame.time.Clock()
+
+# ==================================================
+# LOAD ASSETS (1 FOLDER)
+# ==================================================
+player_img = pygame.image.load("player.png").convert_alpha()
+bomb_img = pygame.image.load("obstacle.png").convert_alpha()
+heart_img = pygame.image.load("heart.png").convert_alpha()
+explosion_img = pygame.image.load("explosion.png").convert_alpha()
+
+bg_menu = pygame.image.load("bg_menu.png").convert()
+bg_game = pygame.image.load("bg_game.jpg").convert()
+
+player_img = pygame.transform.scale(player_img, (120, 120))
+bomb_base = pygame.transform.scale(bomb_img, (72, 72))
+heart_img = pygame.transform.scale(heart_img, (34, 34))
+
+bg_menu = pygame.transform.scale(bg_menu, (WORLD_W, WORLD_H))
+bg_game = pygame.transform.scale(bg_game, (WORLD_W, WORLD_H))
+
+font_big = pygame.font.Font("pixel.ttf", 52)
+font_small = pygame.font.Font("pixel.ttf", 26)
+
+# ==================================================
+# SOUND
+# ==================================================
+pygame.mixer.music.load("menu.wav")
+pygame.mixer.music.play(-1)
+
+hit_sound = pygame.mixer.Sound("hit.wav")
+dead_sound = pygame.mixer.Sound("dead.wav")
+
+# ==================================================
+# GAME STATE
+# ==================================================
+MENU, GAME = "menu", "game"
+state = MENU
+
+# ==================================================
+# PLAYER
+# ==================================================
+player = player_img.get_rect(midbottom=(WORLD_W // 2, WORLD_H - 150))
+PLAYER_SPEED = 6
+lives = 3
+immortal = False
+immortal_time = 0
+hit_count = 0
+
+# ==================================================
+# GAME DATA
+# ==================================================
+score = 0
+bombs = []
+smokes = []
+spawn_timer = 0
+
+# ==================================================
+# BACKGROUND SCROLL
+# ==================================================
+bg_y1 = 0
+bg_y2 = -WORLD_H
+bg_speed = 3
+
+# ==================================================
+# EXPLOSION (3x3)
+# ==================================================
+EXP_FRAMES = []
+fw = explosion_img.get_width() // 3
+fh = explosion_img.get_height() // 3
+for y in range(3):
+    for x in range(3):
+        frame = explosion_img.subsurface((x * fw, y * fh, fw, fh))
+        EXP_FRAMES.append(pygame.transform.scale(frame, (120, 120)))
+
+explosions = []
+
+# ==================================================
+# FUNCTIONS
+# ==================================================
+def reset_game():
+    global score, lives, bombs, explosions, immortal, hit_count
+    score = 0
+    lives = 3
+    bombs.clear()
+    explosions.clear()
+    immortal = False
+    hit_count = 0
+    player.midbottom = (WORLD_W // 2, WORLD_H - 150)
+
+def spawn_bomb(speed):
+    rect = bomb_base.get_rect(
+        center=(random.randint(60, WORLD_W - 60), -80)
+    )
+    return {
+        "rect": rect,
+        "speed": speed,
+        "angle": 0,
+        "scale_phase": random.randint(0, 360)
+    }
+
+def draw_bg():
+    global bg_y1, bg_y2
+    bg_y1 += bg_speed
+    bg_y2 += bg_speed
+    if bg_y1 >= WORLD_H:
+        bg_y1 = -WORLD_H
+    if bg_y2 >= WORLD_H:
+        bg_y2 = -WORLD_H
+    world.blit(bg_game, (0, bg_y1))
+    world.blit(bg_game, (0, bg_y2))
+
+def draw_hud():
+    score_txt = font_small.render(f"SCORE {score}", True, (0, 0, 0))
+    world.blit(score_txt, (20, 20))
+
+    beat = 1 + 0.08 * math.sin(pygame.time.get_ticks() / 200)
+    for i in range(lives):
+        heart = pygame.transform.rotozoom(heart_img, 0, beat)
+        world.blit(heart, (WORLD_W - (i + 1) * 44, 18))
+
+def draw_smoke():
+    # spawn asap
+    if len(smokes) < 25:
+        smokes.append({
+            "x": player.centerx + random.randint(-6, 6),
+            "y": player.bottom - 5,
+            "r": random.randint(6, 10),
+            "life": 30
+        })
+
+    for s in smokes[:]:
+        s["y"] += random.uniform(0.8, 1.5)   # asap turun pelan
+        s["x"] += random.uniform(-0.4, 0.4)  # goyang asap
+        s["r"] -= 0.12
+        s["life"] -= 1
+
+        if s["life"] <= 0 or s["r"] <= 0:
+            smokes.remove(s)
+            continue
+
+        pygame.draw.circle(
+            world,
+            (110, 200, 255),
+            (int(s["x"]), int(s["y"])),
+            int(s["r"])
+        )
+
+
+# ==================================================
+# MAIN LOOP
+# ==================================================
+running = True
+while running:
+    clock.tick(FPS)
+    world.fill((255, 255, 255))
+
+    # ---------------- EVENTS ----------------
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+
+        if state == MENU and event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_RETURN:
+                pygame.mixer.music.stop()
+                pygame.mixer.music.load("bgm.wav")
+                pygame.mixer.music.play(-1)
+                reset_game()
+                state = GAME
+
+    # ---------------- MENU ----------------
+    if state == MENU:
+        world.blit(bg_menu, (0, 0))
+        title = font_big.render("BOMB DODGE", True, (0, 0, 0))
+        start = font_small.render("PRESS ENTER", True, (0, 0, 0))
+        world.blit(title, (WORLD_W // 2 - title.get_width() // 2, 500))
+        world.blit(start, (WORLD_W // 2 - start.get_width() // 2, 580))
+
+    # ---------------- GAME ----------------
+    if state == GAME:
+        draw_bg()
+
+        # PLAYER INPUT
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_a] or keys[pygame.K_LEFT]:
+            player.x -= PLAYER_SPEED
+        if keys[pygame.K_d] or keys[pygame.K_RIGHT]:
+            player.x += PLAYER_SPEED
+        if keys[pygame.K_w] or keys[pygame.K_UP]:
+            player.y -= PLAYER_SPEED
+        if keys[pygame.K_s] or keys[pygame.K_DOWN]:
+            player.y += PLAYER_SPEED
+
+        # CLAMP (batas bawah -150)
+        player.clamp_ip(
+            pygame.Rect(0, 120, WORLD_W, WORLD_H - 150)
+        )
+
+        draw_smoke()
+
+
+        # DIFFICULTY
+        if score < 300:
+            obs_speed = 4
+            max_bombs = 12
+            spin = False
+            scale = False
+        elif score < 500:
+            obs_speed = 5
+            max_bombs = 18
+            spin = True
+            scale = False
+        elif score < 1000:
+            obs_speed = 6
+            max_bombs = 25
+            spin = True
+            scale = False
+        elif score < 2000:
+            obs_speed = 7
+            max_bombs = 35
+            spin = True
+            scale = True
+        elif score < 3000:
+            obs_speed = 8
+            max_bombs = 50
+            spin = True
+            scale = True
+        else:
+            obs_speed = 9
+            max_bombs = 65
+            spin = True
+            scale = True
+
+        # SPAWN
+        spawn_timer += 1
+        if spawn_timer > 22 and len(bombs) < max_bombs:
+            spawn_timer = 0
+            bombs.append(spawn_bomb(obs_speed))
+
+        # BOMBS
+        for b in bombs[:]:
+            b["rect"].y += b["speed"]
+
+            if spin:
+                b["angle"] += 4
+
+            s = 1
+            if scale:
+                s = 1 + 0.25 * math.sin(math.radians(b["scale_phase"]))
+                b["scale_phase"] += 4
+
+            img = pygame.transform.rotozoom(bomb_base, b["angle"], s)
+            r = img.get_rect(center=b["rect"].center)
+            world.blit(img, r)
+
+            if not immortal and player.inflate(-28, -28).colliderect(r.inflate(-20, -20)):
+                lives -= 1
+                hit_count += 1
+
+                if hit_count <= 2:
+                    hit_sound.play()
+
+                explosions.append([r.center, 0])
+                bombs.remove(b)
+
+                immortal = True
+                immortal_time = pygame.time.get_ticks()
+
+                if lives <= 0:
+                    dead_sound.play()
+                    pygame.mixer.music.stop()
+                    pygame.mixer.music.load("menu.wav")
+                    pygame.mixer.music.play(-1)
+                    state = MENU
+
+            if b["rect"].top > WORLD_H:
+                bombs.remove(b)
+                score += 10
+
+        # EXPLOSION
+        for e in explosions[:]:
+            world.blit(EXP_FRAMES[e[1]], EXP_FRAMES[e[1]].get_rect(center=e[0]))
+            e[1] += 1
+            if e[1] >= len(EXP_FRAMES):
+                explosions.remove(e)
+
+        # IMMORTAL BLINK
+        if immortal:
+            if pygame.time.get_ticks() - immortal_time > 2000:
+                immortal = False
+            if pygame.time.get_ticks() // 200 % 2 == 0:
+                world.blit(player_img, player)
+        else:
+            world.blit(player_img, player)
+
+        draw_hud()
+
+    # ---------------- SCALE ----------------
+    scaled = pygame.transform.smoothscale(world, window.get_size())
+    window.blit(scaled, (0, 0))
+    pygame.display.update()
+
+pygame.quit()
+sys.exit()
